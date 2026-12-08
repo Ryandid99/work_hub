@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Work hub</title>
+<meta name="description" content="Personal work hub: ChatGPT translation, email helper, tools and the Outlook-to-To-Do macro.">
+<meta name="theme-color" content="#0b0b0b">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Work hub">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,400..800&family=Noto+Sans+KR:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: calm, dense, exact
+   IDEA a railway timetable for your week: days hang as big numerals, late things go red
+   PICTURE the week board: seven day columns with stacked task bars, today ringed, overdue in red
+   COLOUR white, black, signal red #e4002b, one grey; night #0e0e0e
+   TYPE Archivo wide 800 for numerals and titles + Archivo / Noto Sans KR for text
+   LAYOUT laptop: top bar with tabs, figures row, week board full width, lists below; phone: stacked, board scrolls sideways */
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0e0e0e);--ink:light-dark(#0b0b0b,#f1f1f1);--mut:light-dark(#6a6a6a,#9a9a9a);--rule:light-dark(#d9d9d9,#2c2c2c);--soft:light-dark(#f3f3f3,#191919);--red:light-dark(#e4002b,#ff4d5e);--on:light-dark(#fff,#0e0e0e)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.5 Archivo,"Noto Sans KR",system-ui,sans-serif;overflow-x:clip}
+.wrap{max-width:1240px;margin:0 auto;padding:0 max(4vw,16px)}
+header{border-bottom:4px solid var(--ink);position:sticky;top:0;background:var(--bg);z-index:5}
+.top{display:flex;align-items:center;gap:16px;flex-wrap:wrap;padding-block:12px}
+.brand{font-weight:800;font-stretch:112%;font-size:22px;letter-spacing:-.02em;margin:0}
+nav{display:flex;gap:4px;flex-wrap:wrap;flex:1}
+nav a{color:var(--ink);text-decoration:none;padding:10px 14px;font-weight:600;border-radius:4px;min-height:44px;display:inline-flex;align-items:center}
+nav a[aria-current]{background:var(--ink);color:var(--on)}
+nav a:hover:not([aria-current]){background:var(--soft)}
+.sync{font-size:13px;color:var(--mut);white-space:nowrap}
+.sync b{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--mut);margin-right:6px;vertical-align:1px}
+.sync.ok b{background:#1a9a4a}
+main{padding-block:24px 64px}
+section[hidden]{display:none}
+h1{font-weight:800;font-stretch:112%;font-size:clamp(30px,4vw,44px);line-height:1.05;letter-spacing:-.02em;margin:0 0 4px;text-wrap:balance}
+h2{font-weight:800;font-stretch:108%;font-size:20px;letter-spacing:-.01em;margin:28px 0 8px;display:flex;align-items:baseline;gap:10px}
+h2 small{font-weight:400;font-size:14px;color:var(--mut)}
+.sub{color:var(--mut);margin:0 0 20px}
+.figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(9em,1fr));border-top:1px solid var(--ink);margin-bottom:20px}
+.fig1{padding:10px 12px 12px 0;border-bottom:1px solid var(--rule);cursor:pointer;background:none;border-left:0;border-right:0;border-top:0;text-align:left;color:inherit;font:inherit}
+.fig1 span{display:block;font-weight:800;font-stretch:112%;font-size:clamp(36px,5vw,56px);line-height:1;font-variant-numeric:tabular-nums}
+.fig1 em{font-style:normal;font-size:14px;color:var(--mut)}
+.fig1.late span{color:var(--red)}
+.board{display:grid;grid-template-columns:repeat(7,minmax(118px,1fr));gap:0;border-top:4px solid var(--ink);overflow-x:auto;scroll-snap-type:x mandatory}
+.day{border-right:1px solid var(--rule);padding:10px 10px 14px;min-height:210px;scroll-snap-align:start;cursor:pointer;background:none;border-top:0;border-bottom:0;border-left:0;text-align:left;color:inherit;font:inherit;display:flex;flex-direction:column;gap:4px}
+.day:last-child{border-right:0}
+.day:hover{background:var(--soft)}
+.day .dn{font-weight:800;font-stretch:112%;font-size:44px;line-height:1;letter-spacing:-.03em}
+.day .dw{font-size:13px;color:var(--mut);margin-bottom:6px}
+.day.today .dn{color:var(--bg);background:var(--ink);padding:2px 8px;align-self:flex-start;border-radius:3px}
+.day.sel{outline:3px solid var(--red);outline-offset:-3px}
+.chip{font-size:13px;line-height:1.3;padding:4px 6px;border-left:3px solid var(--ink);background:var(--soft);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chip.late{border-color:var(--red);color:var(--red)}
+.chip.p1{font-weight:700}
+.chip.wait{border-left-style:dashed;border-color:var(--mut)}
+.more{font-size:13px;color:var(--mut)}
+.add{display:flex;gap:8px;margin:20px 0 4px;flex-wrap:wrap}
+input,select,textarea{font:inherit;font-size:16px;color:var(--ink);background:var(--bg);border:1px solid var(--mut);border-radius:4px;padding:10px 12px;min-height:44px}
+input:focus,select:focus,textarea:focus,button:focus-visible,a:focus-visible{outline:3px solid var(--red);outline-offset:1px}
+.add input{flex:1 1 280px}
+.hint{font-size:13px;color:var(--mut);margin:0 0 8px}
+button{font:inherit;font-weight:600;min-height:44px;padding:8px 16px;border-radius:4px;border:1px solid var(--ink);background:var(--ink);color:var(--on);cursor:pointer}
+button.ghost{background:none;color:var(--ink)}
+button.ghost:hover{background:var(--soft)}
+button:disabled{opacity:.5;cursor:default}
+.cols{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:0 40px}
+@media(max-width:860px){.cols{grid-template-columns:minmax(0,1fr)}}
+ul.tasks{list-style:none;margin:0;padding:0;border-top:1px solid var(--ink)}
+.row{display:grid;grid-template-columns:44px 64px minmax(0,1fr) auto;align-items:start;gap:0 8px;padding:8px 0;border-bottom:1px solid var(--rule)}
+.row input[type=checkbox]{width:22px;height:22px;min-height:0;margin:11px;accent-color:var(--ink)}
+.due{font-weight:800;font-stretch:112%;font-size:20px;line-height:1.1;padding-top:8px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.due small{display:block;font-weight:400;font-stretch:100%;font-size:13px;color:var(--mut)}
+.row.late .due{color:var(--red)}
+.tt{padding-top:9px;overflow-wrap:anywhere}
+.tt .p1{color:var(--red);font-weight:800;margin-right:4px}
+.meta{font-size:13px;color:var(--mut);display:flex;gap:4px 10px;flex-wrap:wrap}
+.meta .tag{border:1px solid var(--rule);padding:0 6px;border-radius:3px}
+.row.done .tt{text-decoration:line-through;color:var(--mut)}
+.act{display:flex}
+.act button{background:none;border:0;color:var(--mut);padding:8px 10px;font-weight:400;font-size:14px}
+.act button:hover{color:var(--ink);background:var(--soft)}
+.empty{color:var(--mut);padding:12px 0;border-bottom:1px solid var(--rule);margin:0}
+.ex{font-size:13px;color:var(--mut);margin:6px 0 0}
+details summary{cursor:pointer;font-weight:600;padding:10px 0;min-height:44px}
+.panel{border-top:4px solid var(--ink);padding-top:16px}
+textarea{width:100%;resize:vertical;line-height:1.55}
+.bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:10px 0}
+.out{white-space:pre-wrap;background:var(--soft);border-left:3px solid var(--ink);padding:14px 16px;min-height:120px;overflow-wrap:anywhere;font-family:Archivo,"Noto Sans KR",sans-serif}
+.out.err{border-color:var(--red);color:var(--red)}
+.out:empty::before{content:attr(data-ph);color:var(--mut)}
+.seg{display:inline-flex;border:1px solid var(--ink);border-radius:4px;overflow:hidden;flex-wrap:wrap}
+.seg button{border:0;border-radius:0;background:none;color:var(--ink);font-weight:500;padding:8px 12px}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--on)}
+.sugg{list-style:none;padding:0;margin:0;border-top:1px solid var(--ink)}
+.sugg li{display:grid;grid-template-columns:44px minmax(0,1fr) 150px;gap:8px;align-items:center;padding:8px 0;border-bottom:1px solid var(--rule)}
+.sugg input[type=checkbox]{width:22px;height:22px;min-height:0;margin:11px;accent-color:var(--ink)}
+@media(max-width:600px){.sugg li{grid-template-columns:44px minmax(0,1fr)}.sugg li input[type=date]{grid-column:2}.row{grid-template-columns:40px 54px minmax(0,1fr)}.act{grid-column:3}.due{font-size:17px}}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px}
+.card{border-top:4px solid var(--ink);padding:14px 0}
+.card h3{margin:0 0 4px;font-weight:800;font-stretch:108%;font-size:20px}
+.card p{margin:0 0 10px;color:var(--mut)}
+.links{display:flex;flex-wrap:wrap;gap:8px}
+.links a{color:var(--ink);border:1px solid var(--rule);padding:10px 14px;border-radius:4px;text-decoration:none;min-height:44px;display:inline-flex;align-items:center}
+.links a:hover{border-color:var(--ink)}
+.lbtn{color:var(--ink);border:1px solid var(--ink);padding:8px 16px;border-radius:4px;text-decoration:none;min-height:44px;display:inline-flex;align-items:center;font-weight:600}
+.lbtn:hover{background:var(--soft)}
+.toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:var(--on);padding:10px 12px 10px 16px;border-radius:4px;display:flex;gap:12px;align-items:center;z-index:20;max-width:calc(100% - 32px)}
+.toast button{background:none;border:1px solid var(--on);color:var(--on);min-height:36px;padding:4px 12px}
+.modal{position:fixed;inset:0;background:color-mix(in srgb,var(--ink) 45%,transparent);display:grid;place-items:center;z-index:30;padding:16px}
+.modal form{background:var(--bg);border-top:4px solid var(--ink);padding:20px;width:min(560px,100%);display:grid;gap:12px;max-height:100%;overflow:auto}
+.modal label{display:grid;gap:4px;font-size:14px;font-weight:600}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.notice{font-size:14px;border-left:3px solid var(--red);padding:6px 12px;margin:0 0 16px}
+@media(prefers-reduced-motion:no-preference){.row{transition:opacity .25s}.row.leaving{opacity:0}}
+.login{max-width:420px;margin:8vh auto;border-top:4px solid var(--ink);padding-top:16px;display:grid;gap:12px}
+.login label{display:grid;gap:4px;font-weight:600;font-size:14px}
+.lab{display:grid;gap:4px;font-weight:600;font-size:14px}
+.tri .tt{padding-top:4px}
+.tri .act{flex-wrap:wrap;justify-content:flex-end}
+.big{font-size:18px;padding:12px 22px}
+.acct{font-size:13px;color:var(--mut);background:none;border:0;padding:0 4px;min-height:0;font-weight:400;text-decoration:underline;color:var(--mut)}
+</style>
+</head>
+<body>
+<header><div class="wrap top">
+  <p class="brand">Work hub</p>
+  <nav id="nav">
+    <a href="#translate">Translate</a>
+    <a href="#email">Email helper</a>
+    <a href="#tools">Tools</a>
+  </nav>
+</div></header>
+
+<main class="wrap" id="app">
+<section id="v-email" hidden>
+  <h1>Email helper</h1>
+  <p class="sub">In Outlook, open the email, press Ctrl+A then Ctrl+C, and paste it here. Each button opens ChatGPT with the email and instructions filled in.</p>
+  <div class="panel">
+    <textarea id="mail" rows="10" placeholder="Paste the email (sender, subject and body)…"></textarea>
+    <div class="bar">
+      <button id="mReply">Draft a reply in ChatGPT</button>
+      <button class="ghost" id="mTasks">List action items in ChatGPT</button>
+      <button class="ghost" id="mTr">Translate in ChatGPT</button>
+    </div>
+  </div>
+</section>
+
+<section id="v-translate">
+  <h1>Translate</h1>
+  <p class="sub">Opens ChatGPT with your text and your formal-style instructions, so every translation is saved in your ChatGPT history.</p>
+  <div class="panel">
+    <div class="bar">
+      <div class="seg" id="dir">
+        <button type="button" data-v="auto" aria-pressed="true">Auto</button>
+        <button type="button" data-v="en">To English</button>
+        <button type="button" data-v="ko">한국어로</button>
+        <button type="button" data-v="polish">Formalize</button>
+      </div>
+      <select id="tone" aria-label="Tone">
+        <option value="formal">Formal business (안녕하십니까)</option>
+        <option value="neutral">Neutral</option>
+        <option value="friendly">Friendly</option>
+      </select>
+    </div>
+    <textarea id="src" rows="12" placeholder="Paste Korean or English text…"></textarea>
+    <div class="bar">
+      <button class="big" id="gptBtn">Translate in ChatGPT</button>
+      <button class="ghost" id="cpPrompt">Copy prompt</button>
+      <span class="hint" id="trMsg"></span>
+    </div>
+  </div>
+</section>
+
+<section id="v-tools" hidden>
+  <h1>Tools</h1>
+  <p class="sub">Your own tools and the sites you use every day.</p>
+  <div class="cards">
+    <div class="card"><h3>Invoice maker</h3><p>Not added yet. Share the file in this project and it gets built in here.</p></div>
+    <div class="card"><h3>Picklist maker</h3><p>Not added yet. Share the file in this project and it gets built in here.</p></div>
+    <div class="card"><h3>Mail and AI</h3><div class="links">
+      <a href="https://outlook.office.com/mail/" target="_blank" rel="noopener">Outlook on the web</a>
+      <a href="https://chatgpt.com/" target="_blank" rel="noopener">ChatGPT</a>
+      <a href="https://to-do.office.com/tasks/" target="_blank" rel="noopener">Microsoft To Do</a></div></div>
+    <div class="card"><h3>Vendors</h3><div class="links">
+      <a href="https://www.zoro.com/" target="_blank" rel="noopener">Zoro</a>
+      <a href="https://www.grainger.com/" target="_blank" rel="noopener">Grainger</a>
+      <a href="https://www.uline.com/" target="_blank" rel="noopener">Uline</a>
+      <a href="https://business.amazon.com/" target="_blank" rel="noopener">Amazon Business</a>
+      <a href="https://www.safetysign.com/" target="_blank" rel="noopener">SafetySign</a>
+      <a href="https://www.cmecorp.com/" target="_blank" rel="noopener">CME Corp</a></div></div>
+  </div>
+  <div class="card" id="olCard" style="margin-top:24px">
+    <h3>Outlook → Microsoft To Do</h3>
+    <p>A macro in Outlook Classic turns emails that match these rules into Outlook tasks, with a due date, a 9 AM reminder and a team label. They show up in Microsoft To Do on your phone. Nothing leaves your work account.</p>
+    <div class="cols" style="gap:12px">
+      <label class="lab">Keywords (comma separated)<textarea id="oKw" rows="4"></textarea></label>
+      <label class="lab">Client and vendor email domains, always turned into tasks<textarea id="oDom" rows="4" placeholder="zoro.com, grainger.com, uline.com"></textarea></label>
+    </div>
+    <div class="bar"><label><input type="checkbox" id="oSent" checked> Make “Waiting on” tasks from emails I send that ask a question</label></div>
+    <div class="bar"><button id="oCopy">Copy my Outlook macro</button><span class="hint" id="oMsg"></span></div>
+  </div>
+</section>
+</main>
+<script src="app.js"></script>
+</body>
+</html>

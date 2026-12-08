@@ -1,0 +1,290 @@
+' ===== Work hub: Outlook emails -> Microsoft To Do =====
+' Paste ALL of this into Outlook Classic: Alt+F11 > Project1 > Microsoft Outlook Objects >
+' ThisOutlookSession. Save (Ctrl+S), restart Outlook, then run TestWorkHub once (Alt+F8).
+'
+' What it does: when an email arrives that matches your rules, it creates an Outlook task with a
+' due date, a 9 AM reminder and a team category. Outlook tasks show up in Microsoft To Do on your
+' phone through your work account. Nothing is sent anywhere else, and emails are not copied.
+'
+' ---- Your rules: edit the text between the quotes, separated by commas ----
+Private Const DOMAINS As String = "{{DOMAINS}}"
+Private Const IGNORE As String = "noreply,no-reply,donotreply,newsletter,unsubscribe,webinar"
+Private Const SCAN_SENT As Boolean = {{SENT}}
+
+' Keywords. Korean is written as \uXXXX codes so it survives any Windows language setting.
+' To change them easily, use the Tools tab of your Work hub page and copy a new macro.
+Private Function KEYWORDS() As String
+    KEYWORDS = U("{{KEYWORDS}}")
+End Function
+
+' ---- Events ----
+Private Sub Application_Startup()
+    CatchUp
+End Sub
+
+Private Sub Application_NewMailEx(ByVal EntryIDCollection As String)
+    On Error Resume Next
+    Dim ids() As String, i As Long, it As Object
+    ids = Split(EntryIDCollection, ",")
+    For i = LBound(ids) To UBound(ids)
+        Set it = Nothing
+        Set it = Application.Session.GetItemFromID(Trim(ids(i)))
+        If Not it Is Nothing Then
+            If it.Class = 43 Then MakeTask it, False
+        End If
+    Next
+    SaveSetting "WorkHub", "Sync", "Last", Format(Now, "yyyy-mm-dd hh:nn:ss")
+End Sub
+
+' Catches up on email since Outlook last ran (at most 7 days).
+Public Sub CatchUp()
+    On Error Resume Next
+    Dim since As Date, last As String
+    last = GetSetting("WorkHub", "Sync", "Last", "")
+    If last = "" Then since = Now - 1 Else since = CDate(last)
+    If since < Now - 7 Then since = Now - 7
+    ScanFolder Application.Session.GetDefaultFolder(6), since, False
+    If SCAN_SENT Then ScanFolder Application.Session.GetDefaultFolder(5), since, True
+    SaveSetting "WorkHub", "Sync", "Last", Format(Now, "yyyy-mm-dd hh:nn:ss")
+End Sub
+
+' Run once after pasting: turns the last 3 days of matching email into tasks and shows the count.
+Public Sub TestWorkHub()
+    Dim n As Long
+    n = ScanFolder(Application.Session.GetDefaultFolder(6), Now - 3, False)
+    If SCAN_SENT Then n = n + ScanFolder(Application.Session.GetDefaultFolder(5), Now - 3, True)
+    SaveSetting "WorkHub", "Sync", "Last", Format(Now, "yyyy-mm-dd hh:nn:ss")
+    MsgBox "Work hub: created " & n & " task(s) from the last 3 days of email." & vbCrLf & _
+        "Find them in Outlook Tasks and in Microsoft To Do.", vbInformation, "Work hub"
+End Sub
+
+Private Function ScanFolder(f As Object, since As Date, isSent As Boolean) As Long
+    On Error Resume Next
+    Dim its As Object, it As Object, fld As String, n As Long
+    fld = IIf(isSent, "[SentOn]", "[ReceivedTime]")
+    Set its = f.Items.Restrict(fld & " >= '" & Format(since, "ddddd h:nn AMPM") & "'")
+    For Each it In its
+        If it.Class = 43 Then
+            If MakeTask(it, isSent) Then n = n + 1
+        End If
+    Next
+    ScanFolder = n
+End Function
+
+' ---- Turning one email into a task ----
+Private Function MakeTask(m As Object, isSent As Boolean) As Boolean
+    On Error GoTo fail
+    Dim txt As String, subj As String, addr As String, who As String, at As Date
+    Dim title As String, due As Date, urgent As Boolean, tg As String, t As Object
+    subj = m.Subject
+    txt = subj & " " & Left(Replace(Replace(Replace(TopOfBody(m.Body), vbCr, " "), vbLf, " "), vbTab, " "), 600)
+    If isSent Then
+        at = m.SentOn
+        who = ""
+        If m.Recipients.Count > 0 Then who = m.Recipients(1).Name
+        ' Sent mail only counts when it asks for something.
+        If InStr(txt, "?") = 0 And Hit(txt, U("please confirm,please advise,please send,let me know,kindly,awaiting,\uC694\uCCAD,\uBD80\uD0C1,\uD68C\uC2E0,\uD655\uC778 \uBC14\uB78D\uB2C8\uB2E4")) = "" Then Exit Function
+    Else
+        at = m.ReceivedTime
+        who = m.SenderName
+        addr = LCase(SenderAddr(m))
+        If Hit(addr & " " & subj & " " & Left(txt, 300), IGNORE) <> "" Then Exit Function
+    End If
+    If Not isSent And DomainHit(addr) <> "" Then
+        ' always picked up
+    ElseIf Hit(txt, KEYWORDS) = "" And m.Importance <> 2 Then
+        Exit Function
+    End If
+
+    title = CleanSubject(subj)
+    If isSent Then title = "Waiting on " & who & ": " & title
+    title = Left(title, 250)
+    If OpenTaskExists(title) Then Exit Function   ' a reply in a thread that already has a task
+
+    urgent = (m.Importance = 2) Or (Hit(txt, U("urgent,asap,\uAE34\uAE09,\uC989\uC2DC,\uAE09\uD788")) <> "")
+    due = GuessDue(txt, DateValue(at), isSent)
+    tg = GuessTeam(txt)
+
+    Set t = Application.CreateItem(3)   ' Outlook task
+    t.Subject = title
+    t.DueDate = due
+    t.StartDate = DateValue(at)
+    t.ReminderSet = True
+    t.ReminderTime = due + TimeSerial(9, 0, 0)
+    If urgent Then t.Importance = 2
+    If tg <> "" Then t.Categories = tg
+    t.Body = IIf(isSent, "Sent to: ", "From: ") & IIf(isSent, who, who & " <" & addr & ">") & vbCrLf & _
+        "Email: " & subj & vbCrLf & "Date: " & Format(at, "yyyy-mm-dd hh:nn") & vbCrLf & _
+        "(Created by the Work hub macro. Search Outlook for the subject to find the email.)"
+    t.Save
+    MakeTask = True
+    Exit Function
+fail:
+    Debug.Print "Work hub: could not make a task for '" & subj & "': " & Err.Description
+End Function
+
+Private Function OpenTaskExists(title As String) As Boolean
+    On Error Resume Next
+    Dim f As Object
+    Set f = Application.Session.GetDefaultFolder(13).Items.Find("[Subject] = '" & Replace(title, "'", "''") & "' And [Complete] = False")
+    OpenTaskExists = Not (f Is Nothing)
+End Function
+
+Private Function CleanSubject(ByVal s As String) As String
+    Dim p As Variant, changed As Boolean
+    s = Trim(s)
+    Do
+        changed = False
+        For Each p In Split(U("re:,fw:,fwd:,\uD68C\uC2E0:,\uC804\uB2EC:,\uB2F5\uC7A5:,re :,fw :"), ",")
+            If LCase(Left(s, Len(p))) = p Then s = Trim(Mid(s, Len(p) + 1)): changed = True
+        Next
+    Loop While changed
+    If s = "" Then s = "(no subject)"
+    CleanSubject = s
+End Function
+
+' Only the new part of an email: stops where the quoted earlier message starts.
+Private Function TopOfBody(ByVal b As String) As String
+    Dim mk As Variant, p As Long, cut As Long
+    cut = Len(b) + 1
+    For Each mk In Split(U("-----Original Message-----|-----\uC6D0\uBCF8 \uBA54\uC2DC\uC9C0-----|________________|\uBCF4\uB0B8 \uC0AC\uB78C:"), "|")
+        p = InStr(1, b, mk, vbTextCompare)
+        If p > 1 And p < cut Then cut = p
+    Next
+    p = InStr(1, b, vbLf & "From: ", vbTextCompare)
+    If p > 1 And p < cut Then cut = p
+    TopOfBody = Left(b, cut - 1)
+End Function
+
+' ---- Due date rules: a date written in the email, then words, then the next working day ----
+Private Function GuessDue(ByVal txt As String, ByVal b0 As Date, isSent As Boolean) As Date
+    Dim d As Date, k As Integer
+    d = FindDate(txt, b0)
+    If d = 0 And Hit(txt, U("tomorrow,\uB0B4\uC77C,\uBA85\uC77C")) <> "" Then d = b0 + 1
+    If d = 0 And Hit(txt, U("asap,urgent,eod,today,immediately,\uC624\uB298,\uAE08\uC77C,\uAE34\uAE09,\uC989\uC2DC,\uAE09\uD788")) <> "" Then d = IIf(b0 > Date, b0, Date)
+    If d = 0 Then
+        For k = 1 To 5
+            If Hit(txt, Choose(k, U("monday,mon,\uC6D4\uC694\uC77C"), U("tuesday,tue,tues,\uD654\uC694\uC77C"), U("wednesday,wed,\uC218\uC694\uC77C"), U("thursday,thu,thurs,\uBAA9\uC694\uC77C"), U("friday,fri,\uAE08\uC694\uC77C"))) <> "" Then
+                d = NextWeekday(b0, k)
+                Exit For
+            End If
+        Next
+    End If
+    If d = 0 And Hit(txt, U("this week,\uC774\uBC88 \uC8FC,\uC774\uBC88\uC8FC,\uAE08\uC8FC")) <> "" Then d = NextWeekday(b0 - 1, 5)
+    If d = 0 And Hit(txt, U("next week,\uB2E4\uC74C \uC8FC,\uB2E4\uC74C\uC8FC,\uCC28\uC8FC")) <> "" Then d = NextWeekday(NextWeekday(b0, 7), 1)
+    If d = 0 Then
+        d = AddWorkdays(b0, IIf(isSent, 2, 1))
+        If d < Date Then d = Date
+    End If
+    GuessDue = d
+End Function
+
+Private Function FindDate(ByVal txt As String, ByVal b0 As Date) As Date
+    On Error GoTo done
+    Dim re As Object, ms As Object, mo As Integer
+    Set re = CreateObject("VBScript.RegExp")
+    re.IgnoreCase = True
+    re.Global = False
+    re.Pattern = U("(\d{1,2})\s*\uC6D4\s*(\d{1,2})\s*\uC77C")
+    If re.Test(txt) Then
+        Set ms = re.Execute(txt)
+        FindDate = OkDate(CInt(ms(0).SubMatches(0)), CInt(ms(0).SubMatches(1)), b0)
+        If FindDate > 0 Then Exit Function
+    End If
+    re.Pattern = "(^|[^\d/.])(\d{1,2})/(\d{1,2})(?![\d/])"
+    If re.Test(txt) Then
+        Set ms = re.Execute(txt)
+        FindDate = OkDate(CInt(ms(0).SubMatches(1)), CInt(ms(0).SubMatches(2)), b0)
+        If FindDate > 0 Then Exit Function
+    End If
+    re.Pattern = "\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})(st|nd|rd|th)?\b"
+    If re.Test(txt) Then
+        Set ms = re.Execute(txt)
+        mo = (InStr("janfebmaraprmayjunjulaugsepoctnovdec", LCase(ms(0).SubMatches(0))) + 2) \ 3
+        FindDate = OkDate(mo, CInt(ms(0).SubMatches(1)), b0)
+    End If
+done:
+End Function
+
+Private Function OkDate(mo As Integer, da As Integer, b0 As Date) As Date
+    On Error GoTo done
+    Dim x As Date
+    If mo < 1 Or mo > 12 Or da < 1 Or da > 31 Then Exit Function
+    x = DateSerial(Year(b0), mo, da)
+    If Day(x) <> da Then Exit Function
+    If x < b0 - 60 Then x = DateSerial(Year(b0) + 1, mo, da)
+    If x >= b0 And x <= b0 + 60 Then OkDate = x
+done:
+End Function
+
+Private Function NextWeekday(ByVal base As Date, k As Integer) As Date
+    ' k: 1 = Monday ... 5 = Friday, 7 = Sunday. Always a day after base.
+    Dim diff As Integer
+    diff = (k - Weekday(base, vbMonday) + 7) Mod 7
+    If diff = 0 Then diff = 7
+    NextWeekday = base + diff
+End Function
+
+Private Function AddWorkdays(ByVal d As Date, ByVal n As Integer) As Date
+    Do While n > 0
+        d = d + 1
+        If Weekday(d, vbMonday) <= 5 Then n = n - 1
+    Loop
+    AddWorkdays = d
+End Function
+
+Private Function GuessTeam(ByVal txt As String) As String
+    If Hit(txt, U("import,customs,shipping,freight,container,\uC218\uC785,\uD1B5\uAD00,\uC120\uC801,\uC6B4\uC1A1")) <> "" Then GuessTeam = "Import": Exit Function
+    If Hit(txt, U("po,p.o.,purchase order,order,backorder,lead time,\uBC1C\uC8FC,\uC8FC\uBB38,\uC785\uACE0,\uB0A9\uD488,\uB0A9\uAE30")) <> "" Then GuessTeam = "Purchasing": Exit Function
+    If Hit(txt, U("quote,quotation,rfq,price,pricing,invoice,\uACAC\uC801,\uB2E8\uAC00,\uAC00\uACA9,\uCCAD\uAD6C")) <> "" Then GuessTeam = "Sales": Exit Function
+    If Hit(txt, U("registration,catalog,listing,\uB4F1\uB85D,\uC9C4\uC5F4")) <> "" Then GuessTeam = "BizDev"
+End Function
+
+' ---- Helpers ----
+Private Function SenderAddr(m As Object) As String
+    On Error Resume Next
+    If m.SenderEmailType = "EX" Then
+        SenderAddr = m.Sender.GetExchangeUser.PrimarySmtpAddress
+    Else
+        SenderAddr = m.SenderEmailAddress
+    End If
+End Function
+
+' Whole-word match from a comma list, so "PO" does not match "report". Korean endings still match.
+Private Function Hit(ByVal text As String, ByVal list As String) As String
+    Dim k As Variant, t As String, p As Long, okL As Boolean, okR As Boolean
+    For Each k In Split(list, ",")
+        t = Trim(k)
+        If Len(t) > 0 Then
+            p = InStr(1, text, t, vbTextCompare)
+            Do While p > 0
+                okL = (p = 1)
+                If Not okL Then okL = Not (Mid$(text, p - 1, 1) Like "[A-Za-z0-9]")
+                okR = (p + Len(t) > Len(text))
+                If Not okR Then okR = Not (Mid$(text, p + Len(t), 1) Like "[A-Za-z0-9]")
+                If okL And okR Then Hit = t: Exit Function
+                p = InStr(p + 1, text, t, vbTextCompare)
+            Loop
+        End If
+    Next
+End Function
+
+Private Function DomainHit(ByVal addr As String) As String
+    Dim d As Variant, t As String
+    For Each d In Split(DOMAINS, ",")
+        t = LCase(Trim(d))
+        If Len(t) > 0 And Len(addr) > Len(t) Then
+            If Right(addr, Len(t) + 1) = "@" & t Or Right(addr, Len(t) + 1) = "." & t Then DomainHit = t: Exit Function
+        End If
+    Next
+End Function
+
+Private Function U(ByVal s As String) As String
+    Dim p As Long
+    p = InStr(s, "\u")
+    Do While p > 0
+        s = Left$(s, p - 1) & ChrW(CLng("&H" & Mid$(s, p + 2, 4))) & Mid$(s, p + 6)
+        p = InStr(p + 1, s, "\u")
+    Loop
+    U = s
+End Function
